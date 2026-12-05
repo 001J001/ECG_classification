@@ -1,7 +1,9 @@
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import requests
+
+from io import BytesIO
 
 from sklearn.preprocessing import StandardScaler
 from sklearn.linear_model import LogisticRegression
@@ -9,15 +11,15 @@ from sklearn.neural_network import MLPClassifier
 from sklearn.metrics import accuracy_score
 
 
-# 1. File paths
+# 1. Experimental settings
 
-DATA_DIR = Path("data")
+GITHUB_BASE = (
+    "https://raw.githubusercontent.com/"
+    "001J001/ECG_classification/main/data"
+)
 
-TRAIN_FILE = DATA_DIR / "MaskLength1_p1_Train_original.csv"
-TEST_FILE = DATA_DIR / "MaskLength1_p1_Test_original.csv"
-
-
-# 2. Experimental settings
+TRAIN_URL = f"{GITHUB_BASE}/Voltage_Train.csv"
+TEST_URL = f"{GITHUB_BASE}/Voltage_Test.csv"
 
 BEAT_LEN = 55
 HIDDEN_UNITS = 100
@@ -25,13 +27,24 @@ HIDDEN_UNITS = 100
 CLASSES = ["N", "S", "V", "F", "Q"]
 
 
-# 3. Read CSV files
+# 2. Load data from GitHub
 
-train_df = pd.read_csv(TRAIN_FILE)
-test_df = pd.read_csv(TEST_FILE)
+def read_github_csv(url):
+
+    response = requests.get(url, timeout=60)
+    response.raise_for_status()
+
+    return pd.read_csv(
+        BytesIO(response.content),
+        usecols=["Voltage", "Label"]
+    )
 
 
-# 4. Data preprocessing
+train_df = read_github_csv(TRAIN_URL)
+test_df = read_github_csv(TEST_URL)
+
+
+# 3. Data preprocessing
 
 def make_voltage_beat_data(df):
 
@@ -56,26 +69,26 @@ def make_voltage_beat_data(df):
         .to_numpy()
     )
 
-    # Check invalid data
-    if not np.isfinite(voltage).all():
-        raise ValueError("Voltage contains invalid or missing values.")
+    if len(voltage) == 0 or not np.isfinite(voltage).all():
+        raise ValueError("Invalid voltage data.")
 
-    if len(voltage) == 0 or len(voltage) % BEAT_LEN != 0:
+    if len(voltage) % BEAT_LEN != 0:
         raise ValueError("Invalid beat length.")
 
     # Reshape into ECG beats
     n_beats = len(voltage) // BEAT_LEN
 
     X = voltage.reshape(n_beats, BEAT_LEN)
-    label_matrix = labels.reshape(n_beats, BEAT_LEN)
+
+    label_matrix = labels.reshape(
+        n_beats, BEAT_LEN
+    )
 
     y = label_matrix[:, 0]
 
-    # Check labels within each beat
     if not np.all(label_matrix == y[:, None]):
         raise ValueError("Labels differ within a beat.")
 
-    # Check class labels
     unknown = set(np.unique(y)) - set(CLASSES)
 
     if unknown:
@@ -84,13 +97,13 @@ def make_voltage_beat_data(df):
     return X, y
 
 
-# 5. Generate Train / Test data
+# 4. Generate Train / Test data
 
 X_train, y_train = make_voltage_beat_data(train_df)
 X_test, y_test = make_voltage_beat_data(test_df)
 
 
-# 6. Standardization
+# 5. Standardization
 
 scaler = StandardScaler()
 
@@ -98,7 +111,7 @@ X_train_scaled = scaler.fit_transform(X_train)
 X_test_scaled = scaler.transform(X_test)
 
 
-# 7. Define models
+# 6. Define models
 
 models = {
 
@@ -130,7 +143,7 @@ models = {
 }
 
 
-# 8. Train and evaluate
+# 7. Train and evaluate
 
 results = []
 
@@ -141,22 +154,22 @@ for model_name, model in models.items():
     y_train_pred = model.predict(X_train_scaled)
     y_test_pred = model.predict(X_test_scaled)
 
-    train_acc = accuracy_score(
+    train_accuracy = accuracy_score(
         y_train, y_train_pred
     )
 
-    test_acc = accuracy_score(
+    test_accuracy = accuracy_score(
         y_test, y_test_pred
     )
 
     results.append({
         "Model": model_name,
-        "Train_accuracy": train_acc,
-        "Test_accuracy": test_acc
+        "Train_accuracy": train_accuracy,
+        "Test_accuracy": test_accuracy
     })
 
 
-# 9. Display results
+# 8. Display results
 
 results_df = pd.DataFrame(results)
 
